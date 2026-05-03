@@ -33,6 +33,8 @@ OUTPUT = Path(__file__).parent / "merged.gpx"
 
 TRK_RE = re.compile(r"<trk>.*?</trk>", re.DOTALL)
 META_TIME_RE = re.compile(r"<metadata>.*?<time>([^<]+)</time>", re.DOTALL)
+TRK_NAME_RE = re.compile(r"<name>([^<]*)</name>")
+FIRST_TRKPT_TIME_RE = re.compile(r"<trkpt[^>]*>.*?<time>([^<]+)</time>", re.DOTALL)
 
 HEADER_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
 <gpx creator="Garmin Connect" version="1.1"
@@ -70,7 +72,27 @@ def main() -> int:
         if not found:
             print(f"  WARNING: no <trk> in {name}", file=sys.stderr)
             continue
-        tracks.extend(found)
+
+        # Make each <name> unique by appending the YYYY-MM-DD of the first
+        # trackpoint, so viewers that dedupe by track name keep all activities.
+        for trk in found:
+            tm = FIRST_TRKPT_TIME_RE.search(trk)
+            # e.g. "2026-04-25 11:04"
+            stamp = (
+                f"{tm.group(1)[:10]} {tm.group(1)[11:16]}"
+                if tm
+                else "unknown"
+            )
+            new_trk, n = TRK_NAME_RE.subn(
+                lambda m: f"<name>{m.group(1)} - {stamp}</name>",
+                trk,
+                count=1,
+            )
+            if n == 0:
+                new_trk = trk.replace(
+                    "<trk>", f"<trk>\n    <name>Activity {stamp}</name>", 1
+                )
+            tracks.append(new_trk)
         print(f"  +{len(found)} track(s)", file=sys.stderr)
 
     if earliest is None:
