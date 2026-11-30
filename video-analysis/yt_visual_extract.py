@@ -125,19 +125,22 @@ def download(url, info, client, sub_lang, vdir, cookies):
 
 # ---------------------------------------------------------------- frames
 
-def extract_candidates(mp4, cdir, scene_thr, interval):
-    """Scene-cut frames (exact pts via showinfo) + one frame every `interval` s."""
-    cdir.mkdir(parents=True, exist_ok=True)
+def select_frames(mp4, expr, pattern):
+    """Write the frames matching an ffmpeg select expression; return their exact timestamps."""
     r = run(["ffmpeg", "-hide_banner", "-nostdin", "-y", "-i", str(mp4),
-             "-vf", f"select='gt(scene,{scene_thr})',showinfo", "-fps_mode", "vfr",
-             "-q:v", "2", str(cdir / "s_%06d.jpg")])
-    times = [float(t) for t in re.findall(r"Parsed_showinfo.*?pts_time:([\d.]+)", r.stderr)]
-    cands = [(t, cdir / f"s_{i + 1:06d}.jpg", "scene") for i, t in enumerate(times)]
-    run(["ffmpeg", "-hide_banner", "-nostdin", "-y", "-i", str(mp4),
-         "-vf", f"fps=1/{interval}:round=down:start_time=0", "-q:v", "2", str(cdir / "i_%06d.jpg")])
-    for p in sorted(cdir.glob("i_*.jpg")):
-        n = int(p.stem[2:]) - 1
-        cands.append((n * float(interval), p, "interval"))
+             "-vf", f"select='{expr}',showinfo", "-fps_mode", "vfr", "-q:v", "2", str(pattern)])
+    return [float(t) for t in re.findall(r"Parsed_showinfo.*?pts_time:([\d.]+)", r.stderr)]
+
+
+def extract_candidates(mp4, cdir, scene_thr, interval):
+    """Scene-cut frames + one frame every `interval` s, each with its exact pts."""
+    cdir.mkdir(parents=True, exist_ok=True)
+    cands = []
+    for kind, prefix, expr in (
+            ("scene", "s", f"gt(scene,{scene_thr})"),
+            ("interval", "i", f"isnan(prev_selected_t)+gte(t-prev_selected_t,{interval})")):
+        times = select_frames(mp4, expr, cdir / f"{prefix}_%06d.jpg")
+        cands += [(t, cdir / f"{prefix}_{n + 1:06d}.jpg", kind) for n, t in enumerate(times)]
     cands = [c for c in cands if c[1].exists()]
     cands.sort(key=lambda c: c[0])
     return cands
